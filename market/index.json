@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Weekly report",
+    "zh": "周报"
+  },
+  "description": {
+    "en": "A DSH plugin that turns Git commits into a Chinese weekly report.",
+    "zh": "把 Git 提交汇总成中文周报的 DSH 插件。"
+  },
+  "metadata": {},
+  "plugins": [
+    {
+      "name": "dsh-weekly-report",
+      "title": {
+        "en": "Weekly report",
+        "zh": "周报"
+      },
+      "description": {
+        "en": "Chooses a date range and directories, collects your Git commits, and saves a Chinese weekly report locally.",
+        "zh": "选择日期与目录，汇总本人 Git 提交，生成中文周报并保存到本地目录。"
+      },
+      "icon": "../icon.svg",
+      "author": "zhaojs",
+      "homepage": "https://github.com/oozm/weekly",
+      "repository": {
+        "url": "https://github.com/oozm/weekly"
+      },
+      "metadata": {
+        "keywords": [
+          "dsh-plugin",
+          "weekly-report",
+          "git",
+          "report"
+        ]
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "publishTimestamp": 1796348225,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/oozm/weekly",
+            "commit": "d6fdd4e076378eddd944b748904e652682751298"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5"
+          }
+        }
+      ]
+    }
+  ]
+}
