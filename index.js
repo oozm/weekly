@@ -4,8 +4,17 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  DEFAULT_ROOT, DEFAULT_OUTPUT_DIR, buildPrompt, cleanReport, collectReportData, dateRange, fileNameFor,
+  DEFAULT_ROOT, DEFAULT_OUTPUT_DIR, buildPrompt, buildProjectPrompt, cleanReport, collectReportData, dateRange, fileNameFor,
 } from './report-core.js'
+
+/** Raised when the model stops because it reached its output-token budget. */
+class OutputTooLongError extends Error {
+  constructor(message) {
+    super(message)
+    this.name = 'OutputTooLongError'
+    this.code = 'OUTPUT_TOO_LONG'
+  }
+}
 
 /** Directory of this package, used for the optional local alias map. */
 const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url))
@@ -185,7 +194,7 @@ async function draftReport(ctx, system, user) {
     throw new Error('模型调用未正常结束，请重试')
   }
   if (finish.kind === 'max-tokens') {
-    throw new Error(`模型输出达到长度上限被截断（${selection.provider}/${selection.model}），请缩小日期范围或代码目录后重试`)
+    throw new OutputTooLongError(`模型输出达到长度上限被截断（${selection.provider}/${selection.model}）`)
   }
   if (finish.kind !== 'stop') {
     const failure = finish.failure
@@ -217,6 +226,85 @@ async function pathExists(filePath) {
 }
 
 /**
+ * Normalize one model-written project section into the report's fixed shape:
+ * the project name on its own line, top-level items renumbered from 1, and
+ * subitems indented to the current item number's width.
+ * @param {string} text
+ * @param {string} projectName
+ */
+function normalizeProjectSection(text, projectName) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n')
+  const body = []
+  let itemNumber = 0
+  let first = true
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (!line) continue
+    if (first) {
+      first = false
+      if (line === projectName || line.startsWith(`${projectName}：`) || line.startsWith(`${projectName} `)) {
+        continue
+      }
+    }
+    if (line.startsWith('#')) continue
+    let match = /^(\d+)[.、)]\s*(.+)$/.exec(line)
+    if (match) {
+      itemNumber += 1
+      body.push(`${itemNumber}. ${match[2].trim()}`)
+      continue
+    }
+    match = /^([a-zA-Z])[.、)]\s*(.+)$/.exec(line)
+    if (match) {
+      const indent = ' '.repeat(String(Math.max(itemNumber, 1)).length + 2)
+      body.push(`${indent}${match[1].toLowerCase()}. ${match[2].trim()}`)
+      continue
+    }
+    if (body.length) body.push(`   ${line}`)
+  }
+  return [projectName, ...body].join('\n')
+}
+
+/**
+ * Draft one project's compact section, retrying once at the shortest level when
+ * the model still hits its output budget.
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ * @param {Awaited<ReturnType<typeof collectReportData>>} data
+ * @param {Awaited<ReturnType<typeof collectReportData>>['projects'][number]} project
+ * @param {1 | 2} [level]
+ */
+async function draftProjectSection(ctx, data, project, level = 1) {
+  const prompt = buildProjectPrompt(data, project, level)
+  const text = await draftReport(ctx, prompt.system, prompt.user)
+  return `${normalizeProjectSection(text, project.name)}\n`
+}
+
+/**
+ * Draft a large report one project at a time so a single call cannot exhaust the
+ * model's output budget on all projects at once.
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ * @param {Awaited<ReturnType<typeof collectReportData>>} data
+ */
+async function generateCompactReport(ctx, data) {
+  const sections = []
+  for (const project of data.projects) {
+    let section
+    try {
+      section = await draftProjectSection(ctx, data, project, 1)
+    } catch (error) {
+      if (!(error instanceof OutputTooLongError)) throw error
+      try {
+        section = await draftProjectSection(ctx, data, project, 2)
+      } catch (retryError) {
+        if (!(retryError instanceof OutputTooLongError)) throw retryError
+        throw new Error(`项目「${project.name}」内容过多，压缩后仍被截断；请缩小日期范围后重试`)
+      }
+    }
+    sections.push(section.trim())
+  }
+  return `${sections.join('\n\n')}\n`
+}
+
+/**
  * Apply the Host bundle.
  * @param {import('@deepseek-ai/cordis').Context} ctx
  */
@@ -245,7 +333,19 @@ export function apply(ctx) {
       throw new Error('所选日期范围内没有检测到你的 Git 提交，未生成文件')
     }
     const prompt = buildPrompt(data)
-    const markdown = await draftReport(ctx, prompt.system, prompt.user)
+    let markdown
+    // A single call with ~200 commits and seven projects exceeds the Flash
+    // output budget; go straight to the per-project path for large weeks.
+    if (data.totals.commits > 120 || prompt.user.length > 45_000) {
+      markdown = await generateCompactReport(ctx, data)
+    } else {
+      try {
+        markdown = await draftReport(ctx, prompt.system, prompt.user)
+      } catch (error) {
+        if (!(error instanceof OutputTooLongError)) throw error
+        markdown = await generateCompactReport(ctx, data)
+      }
+    }
     const filePath = path.join(data.outputDir, fileNameFor(data))
     await mkdir(data.outputDir, { recursive: true })
     const replaced = await pathExists(filePath)
@@ -305,7 +405,7 @@ export function apply(ctx) {
         text: `${value.markdown}\n已保存到：${value.filePath}`,
       }],
     },
-    timeoutMs: 180_000,
+    timeoutMs: 600_000,
     isConcurrencySafe: () => false,
     execute: async (args) => {
       const options = normalizeOptions(args || {})

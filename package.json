@@ -1,6 +1,6 @@
 {
   "name": "dsh-weekly-report",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Collect Git commits in a selected date range and save a Chinese weekly report.",
   "type": "module",
   "exports": {

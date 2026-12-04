@@ -499,6 +499,44 @@ export function buildPrompt(data) {
 }
 
 /**
+ * Build a compact, single-project prompt used when one full-report call would
+ * exceed the model's output budget.
+ * @param {Awaited<ReturnType<typeof collectReportData>>} data
+ * @param {Awaited<ReturnType<typeof collectReportData>>['projects'][number]} project
+ * @param {1 | 2} [level] - 1 keeps a little more detail; 2 is the shortest form.
+ */
+export function buildProjectPrompt(data, project, level = 1) {
+  const maxThemes = level === 1 ? 4 : 3
+  const maxBullets = level === 1 ? 3 : 2
+  const maxChars = level === 1 ? 1400 : 900
+  const system = [
+    '你是一名资深前端研发，负责根据 Git 提交记录撰写中文周报。现在只写一个项目的板块，不要写其他项目。',
+    '只能使用给定提交中的事实，不得编造未出现的页面、功能或数据。',
+    '',
+    '写作要求：',
+    `1. 第一行只写项目名「${project.name}」，不要使用 #、## 等 Markdown 标题符号。`,
+    '2. 用 1. 2. 3. 编号列出改动主题，主题标题后统一加（已完成）。',
+    `3. 每个主题下用 a. b. c. 缩进子项，每个主题最多 ${maxBullets} 个子项，每条一句话。`,
+    `4. 最多 ${maxThemes} 个主题；全文控制在 ${maxChars} 字以内；提交多时只保留最重要的主题。`,
+    '5. 子项结尾不加句号；不写 commit hash、作者名、文件名和代码细节。',
+    '6. 不要输出前言、总结、解释或代码块围栏，只输出这个项目的板块。',
+  ].join('\n')
+
+  const lines = [
+    `项目：${project.name}`,
+    `周期：${data.week.start} 至 ${data.week.end}`,
+    `提交数：${project.commits.length}`,
+    '',
+    '提交列表（只作为写作素材）：',
+  ]
+  for (const commit of project.commits) {
+    const subject = commit.subject.length > 200 ? `${commit.subject.slice(0, 200)}…` : commit.subject
+    lines.push(`- ${commit.time}｜${subject}`)
+  }
+  return { system, user: lines.join('\n') }
+}
+
+/**
  * Remove a single wrapping code fence and normalize line endings.
  * @param {string} text
  */
