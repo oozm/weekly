@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Weekly report",
+    "description": "Chooses a date range and directories, collects your Git commits, and saves a Chinese weekly report locally.",
+    "detail": "docs/DETAIL.md"
+  }
+}

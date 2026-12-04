@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "周报",
+    "description": "选择日期与目录，汇总本人 Git 提交，生成中文周报并保存到本地目录。",
+    "detail": "docs/DETAIL.md"
+  }
+}

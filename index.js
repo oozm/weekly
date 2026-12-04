@@ -1,0 +1,391 @@
+/** Host half of the weekly-report bundle: Git scan, model call, file write. */
+import { mkdir, readFile, writeFile, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  DEFAULT_ROOT, DEFAULT_OUTPUT_DIR, buildPrompt, cleanReport, collectReportData, dateRange, fileNameFor,
+} from './report-core.js'
+
+/** Directory of this package, used for the optional local alias map. */
+const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url))
+
+/** Exact browser routes owned by this plugin. */
+const SUMMARY_PATH = '/weekly-report/summary'
+const GENERATE_PATH = '/weekly-report/generate'
+
+/** Size limit for a JSON request body. */
+const MAX_BODY_BYTES = 64 * 1024
+
+/** Reuse one scan for the UI's summary and the immediately following generation. */
+const CACHE_TTL_MS = 60_000
+
+/** The Host services this bundle needs before it can activate. */
+export const inject = ['webServer', 'llm', 'agentDefaultModel', 'tools']
+
+/**
+ * Send a JSON response.
+ * @param {import('node:http').ServerResponse} response
+ * @param {number} status
+ * @param {unknown} value
+ */
+function sendJson(response, status, value) {
+  const body = JSON.stringify(value)
+  response.statusCode = status
+  response.setHeader('content-type', 'application/json; charset=utf-8')
+  response.setHeader('cache-control', 'no-store')
+  response.setHeader('content-length', Buffer.byteLength(body))
+  response.end(body)
+}
+
+/**
+ * Reject a request that the connection trust layer refuses. Allows local owner
+ * requests and mirror-desktop peers exactly as the rest of the Web GUI does.
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ * @param {import('node:http').IncomingMessage} request
+ * @param {import('node:http').ServerResponse} response
+ */
+function rejectUntrusted(ctx, request, response) {
+  const connection = ctx.get('connection')
+  if (connection === undefined) return false
+  const rejection = connection.requestRejection(request)
+  if (rejection === undefined) return false
+  response.statusCode = rejection
+  response.end()
+  return true
+}
+
+/**
+ * Read a bounded UTF-8 request body.
+ * @param {import('node:http').IncomingMessage} request
+ */
+async function readBody(request) {
+  const chunks = []
+  let bytes = 0
+  for await (const chunk of request) {
+    bytes += chunk.length
+    if (bytes > MAX_BODY_BYTES) throw new Error('请求内容过大')
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+/**
+ * Read a JSON object body, rejecting other media types and malformed payloads.
+ * @param {import('node:http').IncomingMessage} request
+ */
+async function readJsonBody(request) {
+  const essence = String(request.headers['content-type'] || '').split(';', 1)[0].trim().toLowerCase()
+  if (essence !== 'application/json') {
+    const error = new Error('content-type 必须是 application/json')
+    error.statusCode = 415
+    throw error
+  }
+  const text = await readBody(request)
+  const parsed = text ? JSON.parse(text) : {}
+  return parsed && typeof parsed === 'object' ? parsed : {}
+}
+
+/**
+ * Expand `~` and require an absolute directory path.
+ * @param {unknown} value
+ * @param {string} fallback
+ * @param {string} label
+ */
+function normalizeDirectory(value, fallback, label) {
+  let candidate = typeof value === 'string' ? value.trim() : ''
+  if (!candidate) candidate = fallback
+  if (candidate === '~') candidate = homedir()
+  else if (candidate.startsWith('~/')) candidate = path.join(homedir(), candidate.slice(2))
+  if (!path.isAbsolute(candidate)) throw new Error(`${label}必须是绝对路径`)
+  return path.normalize(candidate)
+}
+
+/**
+ * Normalize the page/tool inputs into one operation's options.
+ * @param {Record<string, unknown>} [input]
+ */
+function normalizeOptions(input = {}) {
+  return {
+    root: normalizeDirectory(input.root, DEFAULT_ROOT, '代码目录'),
+    outputDir: normalizeDirectory(input.outputDir, DEFAULT_OUTPUT_DIR, '导出目录'),
+    start: typeof input.start === 'string' ? input.start.trim() : undefined,
+    end: typeof input.end === 'string' ? input.end.trim() : undefined,
+  }
+}
+
+/**
+ * Read the optional, untracked `aliases.json` shipped beside the package. It
+ * maps a repository directory name to a display heading without baking any
+ * project names into the published source.
+ */
+async function loadAliases() {
+  try {
+    const text = await readFile(path.join(PLUGIN_DIR, 'aliases.json'), 'utf8')
+    const parsed = JSON.parse(text)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * The UI-facing subset: no commit payload, no token-heavy fields.
+ * @param {Awaited<ReturnType<typeof collectReportData>>} data
+ */
+function publicSummary(data) {
+  return {
+    week: data.week,
+    fileName: data.fileName,
+    root: data.root,
+    outputDir: data.outputDir,
+    repositories: data.repositories,
+    totals: data.totals,
+    projects: data.projects.map(project => ({
+      id: project.id,
+      name: project.name,
+      commits: project.commits.length,
+      files: project.files,
+    })),
+    warnings: data.warnings,
+  }
+}
+
+/**
+ * Call the profile's current default model and assemble its text output.
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ * @param {string} system
+ * @param {string} user
+ */
+async function draftReport(ctx, system, user) {
+  const selection = ctx.agentDefaultModel.currentSelection()
+  if (!selection || !selection.provider || !selection.model) {
+    throw new Error('当前 profile 没有配置默认模型，无法生成周报')
+  }
+
+  const options = {
+    provider: selection.provider,
+    model: selection.model,
+    system,
+    messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
+    maxTokens: 8192,
+  }
+  // A report draft is a formatting task; keep model thinking off so the
+  // output-token budget goes to the report itself.
+  options.reasoningEffort = selection.reasoningEffort || 'off'
+
+  const chunks = []
+  let finish
+  for await (const chunk of ctx.llm.stream(options)) {
+    if (chunk.type === 'text-delta') chunks.push(chunk.text)
+    else if (chunk.type === 'finish') finish = chunk.reason
+  }
+
+  if (!finish) {
+    throw new Error('模型调用未正常结束，请重试')
+  }
+  if (finish.kind === 'max-tokens') {
+    throw new Error(`模型输出达到长度上限被截断（${selection.provider}/${selection.model}），请缩小日期范围或代码目录后重试`)
+  }
+  if (finish.kind !== 'stop') {
+    const failure = finish.failure
+    throw new Error(`模型调用失败：${failure && failure.message ? failure.message : finish.kind}`)
+  }
+  const text = cleanReport(chunks.join(''))
+  if (!/（已完成）/.test(text)) {
+    throw new Error(`模型未按周报格式返回内容，请重试。模型返回：${text.slice(0, 400)}`)
+  }
+  const lines = text.trim().split('\n').filter(line => line.trim())
+  const last = lines[lines.length - 1] || ''
+  if (!/^\s*(?:[a-z]|\d+)\.\s+\S/.test(last)) {
+    throw new Error('模型返回内容不完整（最后一行不是完整的条目），请重试')
+  }
+  return text
+}
+
+/**
+ * Whether the output path already exists, for the "replaced" hint.
+ * @param {string} filePath
+ */
+async function pathExists(filePath) {
+  try {
+    await stat(filePath)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Apply the Host bundle.
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ */
+export function apply(ctx) {
+  let cache
+
+  const dataForRequest = async (options, refresh) => {
+    const key = `${options.root}\u0000${options.start || ''}\u0000${options.end || ''}`
+    const now = Date.now()
+    if (!refresh && cache && now - cache.at < CACHE_TTL_MS && cache.key === key) {
+      return { ...cache.data, outputDir: options.outputDir }
+    }
+    const data = await collectReportData({ ...options, aliases: await loadAliases() })
+    cache = { at: now, key, data }
+    return data
+  }
+
+  /**
+   * The one operation shared by the page route and the agent tool.
+   * @param {ReturnType<typeof normalizeOptions>} options
+   * @param {boolean} refresh
+   */
+  const generateReport = async (options, refresh) => {
+    const data = await dataForRequest(options, refresh)
+    if (data.totals.commits === 0) {
+      throw new Error('所选日期范围内没有检测到你的 Git 提交，未生成文件')
+    }
+    const prompt = buildPrompt(data)
+    const markdown = await draftReport(ctx, prompt.system, prompt.user)
+    const filePath = path.join(data.outputDir, fileNameFor(data))
+    await mkdir(data.outputDir, { recursive: true })
+    const replaced = await pathExists(filePath)
+    await writeFile(filePath, markdown, 'utf8')
+    return {
+      ...publicSummary(data),
+      filePath,
+      markdown,
+      replaced,
+      generatedAt: new Date().toISOString(),
+    }
+  }
+
+  ctx.effect(() => ctx.tools.register({
+    name: 'weekly_report',
+    description: 'Write a Chinese weekly report from Git commits in the selected directory and save it to disk. Returns the saved path and the full markdown. Defaults: this Monday through today, and the user's Desktop (~/Desktop) for both the code directory and the output directory. Use only when the user asks for a weekly report.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        start: {
+          type: 'string',
+          description: 'Inclusive start date YYYY-MM-DD. Defaults to this Monday.',
+        },
+        end: {
+          type: 'string',
+          description: 'Inclusive end date YYYY-MM-DD, not after today. Defaults to today.',
+        },
+        root: {
+          type: 'string',
+          description: 'Absolute directory to search for Git repositories. Defaults to the user's Desktop (~/Desktop).',
+        },
+        outputDir: {
+          type: 'string',
+          description: 'Absolute directory that receives <end date>-周报.md. Defaults to the user's Desktop (~/Desktop).',
+        },
+        refresh: {
+          type: 'boolean',
+          description: 'Rescan instead of reusing a scan less than one minute old.',
+        },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          filePath: { type: 'string' },
+          markdown: { type: 'string' },
+          commits: { type: 'integer' },
+          projects: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['filePath', 'markdown', 'commits', 'projects'],
+      },
+      render: (_args, value) => [{
+        type: 'text',
+        text: `${value.markdown}\n已保存到：${value.filePath}`,
+      }],
+    },
+    timeoutMs: 180_000,
+    isConcurrencySafe: () => false,
+    execute: async (args) => {
+      const options = normalizeOptions(args || {})
+      const result = await generateReport(options, Boolean(args && args.refresh))
+      return {
+        filePath: result.filePath,
+        markdown: result.markdown,
+        commits: result.totals.commits,
+        projects: result.projects.map(project => project.name),
+      }
+    },
+  }), 'weekly-report: tool')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: SUMMARY_PATH,
+    handler: async (request, response) => {
+      if (rejectUntrusted(ctx, request, response)) return
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { error: '只支持 POST' })
+        return
+      }
+      let body
+      try {
+        body = await readJsonBody(request)
+      } catch (error) {
+        sendJson(response, error.statusCode || 400, { error: error instanceof Error ? error.message : String(error) })
+        return
+      }
+      let options
+      try {
+        options = normalizeOptions(body)
+        dateRange(options.start, options.end)
+      } catch (error) {
+        sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
+        return
+      }
+      try {
+        const data = await dataForRequest(options, body.refresh === true)
+        const payload = publicSummary(data)
+        payload.fileExists = await pathExists(path.join(data.outputDir, data.fileName))
+        sendJson(response, 200, payload)
+      } catch (error) {
+        sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) })
+      }
+    },
+  }), 'weekly-report: summary route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: GENERATE_PATH,
+    handler: async (request, response) => {
+      if (rejectUntrusted(ctx, request, response)) return
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { error: '只支持 POST' })
+        return
+      }
+      let body
+      try {
+        body = await readJsonBody(request)
+      } catch (error) {
+        sendJson(response, error.statusCode || 400, { error: error instanceof Error ? error.message : String(error) })
+        return
+      }
+      let options
+      try {
+        options = normalizeOptions(body)
+        dateRange(options.start, options.end)
+      } catch (error) {
+        sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
+        return
+      }
+      try {
+        const result = await generateReport(options, body.refresh === true)
+        sendJson(response, 200, result)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        const status = message.includes('没有检测到') ? 409 : 500
+        sendJson(response, status, { error: message })
+      }
+    },
+  }), 'weekly-report: generate route')
+}
