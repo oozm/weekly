@@ -19,7 +19,8 @@
     "icon.svg",
     "aliases.example.json",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "README.en.md"
   ],
   "dsh": {
     "bundle": {

@@ -1,90 +1,92 @@
 # dsh-weekly-report
 
-A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Web GUI plugin that collects your Git commits for a selected date range, drafts a Chinese weekly report with the profile's default model, and saves it as Markdown.
+[中文](README.md) | [English](README.en.md)
 
-## Features
+一个 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Web GUI 插件：按日期范围汇总 Git 提交，使用当前 profile 的默认模型生成中文周报，并保存为 Markdown。
 
-- Left-sidebar **周报** entry (document icon) with a full main-panel page
-- Date range selection; defaults to this Monday through today
-- Code directory picker; defaults to `~/Desktop`, scans up to 3 levels for Git repositories
-- Export directory picker; defaults to `~/Desktop`
-- Commit, project, file, and line statistics before generating
-- Markdown preview, copy path, copy report
-- Preflight warning when the target file already exists
-- Same operation exposed as the `weekly_report` agent tool
-- Truncated model output is rejected instead of being written
+## 功能
 
-## Requirements
+- 左侧栏「周报」入口（文档图标），主面板提供完整页面
+- 日期范围选择，默认本周一至今日
+- 代码目录选择，默认 `~/Desktop`，向下最多扫描 3 层 Git 仓库
+- 导出目录选择，默认 `~/Desktop`
+- 生成前展示提交、项目、文件、代码行统计
+- Markdown 正文预览、复制文件路径、复制正文
+- 同名文件覆盖前提示
+- 同一能力通过 `weekly_report` Agent 工具提供
+- 模型输出被截断时拒绝写盘，不会生成半截周报
+
+## 环境要求
 
 - DeepSeek Harness `>= 0.2.2-rc.5`
-- `git` on `PATH`
-- A configured default model in the current DSH profile
+- `git` 在 `PATH` 中可用
+- 当前 DSH profile 已配置默认模型
 
-## Install from a local checkout
+## 本地安装
 
 ```bash
 git clone https://github.com/oozm/weekly.git
 ```
 
-In DSH open **Plugins → Add plugin** and choose the cloned directory. The plugin has no third-party runtime dependencies.
+在 DSH 中打开 **Plugins → Add plugin**，选择克隆下来的目录。插件没有第三方运行时依赖。
 
-## Install from the plugin market
+## 从插件市场安装
 
-The plugin is distributed through a **plugin market index**, not the npm registry.
+插件通过 **plugin market index** 分发，不发布到 npm。
 
-1. Publish this repository to a public HTTPS Git host.
-2. Generate the index pinned to the current commit:
+1. 将仓库推送到公开的 HTTPS Git 托管平台。
+2. 生成固定到当前 commit 的市场索引：
 
    ```bash
    node scripts/build-index.mjs --repo https://github.com/oozm/weekly
    ```
 
-3. Commit and push `market/index.json` plus `icon.svg`.
-4. In DSH open **Plugins → Discover → Add index source** and enter the raw HTTPS URL of `market/index.json`, for example:
+3. 提交并推送 `market/index.json` 和 `icon.svg`。
+4. 在 DSH 中打开 **Plugins → Discover → Add index source**，填入索引的 raw HTTPS 地址：
 
    ```text
    https://raw.githubusercontent.com/oozm/weekly/main/market/index.json
    ```
 
-5. Install **Weekly report** from Discover.
+5. 在 Discover 中搜索「周报」并安装。
 
-The index pins an exact commit. Regenerate and commit it whenever you release a new version.
+索引会固定到具体 commit。发布新版本后需要重新生成并提交索引。
 
-## Usage
+## 使用
 
-1. Open **周报** in the left sidebar.
-2. Choose the start and end dates. The end date cannot be later than today.
-3. Choose the code directory and export directory, or type absolute paths.
-4. Click **生成周报**.
-5. Review the preview; the file is saved as `<end date>-周报.md`.
+1. 在左侧栏点击「周报」。
+2. 选择开始日期和结束日期；结束日期不能晚于今天。
+3. 选择代码目录和导出目录，也可以直接输入绝对路径。
+4. 点击「生成周报」。
+5. 检查预览；文件保存为 `<结束日期>-周报.md`。
 
-## Configuration
+## 配置
 
-Most choices live in the page and are persisted in browser `localStorage`:
+页面中的目录选择保存在浏览器 `localStorage`：
 
 - `dsh-weekly-report.root`
 - `dsh-weekly-report.output`
 
-Repository display names are optional. Create a local, untracked `aliases.json` beside `index.js`:
+项目名称是可选的。在 `index.js` 同级创建本地、不提交的 `aliases.json`：
 
 ```json
 {
-  "my-repo": "My project"
+  "my-repo": "我的项目"
 }
 ```
 
-`aliases.example.json` is the committed template. Without an alias the repository directory name is used. `aliases.json` is ignored by Git so private project names do not enter the published repository.
+`aliases.example.json` 是提交到仓库的模板。没有配置别名时直接使用 Git 仓库目录名。`aliases.json` 已被 `.gitignore` 忽略，内部项目名不会进入公开仓库。
 
-Environment overrides for the host defaults:
+Host 默认目录可以用环境变量覆盖：
 
 - `WEEKLY_REPORT_ROOT`
 - `WEEKLY_REPORT_OUTPUT`
 
-## Privacy
+## 隐私
 
-The plugin runs `git log` locally against the selected directory. Commit subjects and changed file paths are sent to the model configured in your DSH profile to draft the report. Nothing is sent anywhere else. Review the selected directory before generating if it contains repositories you do not want included.
+插件在本地对所选目录执行 `git log`。为生成周报，提交标题和改动文件路径会发送给当前 DSH profile 配置的模型，不会发送到其他位置。如果所选目录包含不希望纳入周报的仓库，请在生成前调整代码目录。
 
-## Development
+## 开发
 
 ```bash
 node --check index.js
@@ -92,8 +94,8 @@ node --check client.js
 node --check report-core.js
 ```
 
-The report collector depends only on Node built-ins.
+周报采集器只依赖 Node 内置模块。
 
-## License
+## 许可证
 
 MIT
