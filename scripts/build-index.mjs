@@ -19,9 +19,32 @@ function argument(name, fallback) {
   return process.argv[index + 1]
 }
 
-const repo = argument('repo')
+function normalizeRepo(value) {
+  let text = String(value || '').trim()
+  if (text === '') return ''
+  // git@host:owner/repo.git -> https://host/owner/repo
+  const scp = /^git@([^:]+):(.+)$/.exec(text)
+  if (scp) text = `https://${scp[1]}/${scp[2]}`
+  // ssh://git@host/owner/repo.git -> https://host/owner/repo
+  text = text.replace(/^ssh:\/\/git@([^/]+)\//, 'https://$1/')
+  return text.replace(/\/+$/, '').replace(/\.git$/, '')
+}
+
+function repoFromOrigin() {
+  try {
+    const origin = execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: packageDir, encoding: 'utf8' }).trim()
+    return normalizeRepo(origin)
+  } catch {
+    return ''
+  }
+}
+
+const packageDir = process.cwd()
+const repo = normalizeRepo(argument('repo', '') || repoFromOrigin())
 if (!repo) {
-  console.error('Missing --repo, for example: --repo https://github.com/you/dsh-weekly-report')
+  console.error('Missing --repo and no origin remote found.')
+  console.error('Add a remote first (git remote add origin <public https URL>) or pass:')
+  console.error('  --repo https://github.com/<you>/dsh-weekly-report')
   process.exit(1)
 }
 
@@ -42,7 +65,6 @@ if (!/^https:\/\/[^/]+\/[^/]+\/[^/]+/.test(repository)) {
   process.exit(1)
 }
 
-const packageDir = process.cwd()
 const manifest = JSON.parse(await readFile(path.join(packageDir, 'package.json'), 'utf8'))
 const packagePath = argument('path', '')
 if (packagePath && !/^[A-Za-z0-9._@+-]+(?:\/[A-Za-z0-9._@+-]+)*$/.test(packagePath)) {
