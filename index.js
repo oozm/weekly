@@ -261,7 +261,7 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.tools.register({
     name: 'weekly_report',
-    description: 'Write a Chinese weekly report from Git commits in the selected directory and save it to disk. Returns the saved path and the full markdown. Defaults: this Monday through today, and the user's Desktop (~/Desktop) for both the code directory and the output directory. Use only when the user asks for a weekly report.',
+    description: 'Write a Chinese weekly report from Git commits in the selected directory and save it to disk. Returns the saved path and the full markdown. Defaults: this Monday through today, and the user’s Desktop (~/Desktop) for both the code directory and the output directory. Use only when the user asks for a weekly report.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -276,11 +276,11 @@ export function apply(ctx) {
         },
         root: {
           type: 'string',
-          description: 'Absolute directory to search for Git repositories. Defaults to the user's Desktop (~/Desktop).',
+          description: 'Absolute directory to search for Git repositories. Defaults to the user’s Desktop (~/Desktop).',
         },
         outputDir: {
           type: 'string',
-          description: 'Absolute directory that receives <end date>-周报.md. Defaults to the user's Desktop (~/Desktop).',
+          description: 'Absolute directory that receives <end date>-周报.md. Defaults to the user’s Desktop (~/Desktop).',
         },
         refresh: {
           type: 'boolean',
