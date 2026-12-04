@@ -8,7 +8,7 @@ DSH discovers third-party bundles through **plugin index JSON** documents. This 
 2. From the repository root, generate the index pinned to the current commit:
 
    ```bash
-   node scripts/build-index.mjs --repo https://github.com/<you>/dsh-weekly-report
+   node scripts/build-index.mjs --repo https://github.com/oozm/weekly
    ```
 
    If the DSH plugin package lives below the repository root, add `--path some/subdirectory`.
@@ -20,7 +20,7 @@ DSH discovers third-party bundles through **plugin index JSON** documents. This 
 Example raw URL:
 
 ```text
-https://raw.githubusercontent.com/<you>/dsh-weekly-report/main/market/index.json
+https://raw.githubusercontent.com/oozm/weekly/main/market/index.json
 ```
 
 The index pins an exact commit. Re-run the generator and commit the result for every release so the market installs the intended code.

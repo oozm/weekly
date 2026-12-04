@@ -23,7 +23,7 @@ A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Web GUI pl
 ## Install from a local checkout
 
 ```bash
-git clone https://github.com/<you>/dsh-weekly-report.git
+git clone https://github.com/oozm/weekly.git
 ```
 
 In DSH open **Plugins → Add plugin** and choose the cloned directory. The plugin has no third-party runtime dependencies.
@@ -36,14 +36,14 @@ The plugin is distributed through a **plugin market index**, not the npm registr
 2. Generate the index pinned to the current commit:
 
    ```bash
-   node scripts/build-index.mjs --repo https://github.com/<you>/dsh-weekly-report
+   node scripts/build-index.mjs --repo https://github.com/oozm/weekly
    ```
 
 3. Commit and push `market/index.json` plus `icon.svg`.
 4. In DSH open **Plugins → Discover → Add index source** and enter the raw HTTPS URL of `market/index.json`, for example:
 
    ```text
-   https://raw.githubusercontent.com/<you>/dsh-weekly-report/main/market/index.json
+   https://raw.githubusercontent.com/oozm/weekly/main/market/index.json
    ```
 
 5. Install **Weekly report** from Discover.

@@ -43,5 +43,13 @@
     "weekly-report",
     "git",
     "report"
-  ]
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oozm/weekly.git"
+  },
+  "homepage": "https://github.com/oozm/weekly#readme",
+  "bugs": {
+    "url": "https://github.com/oozm/weekly/issues"
+  }
 }

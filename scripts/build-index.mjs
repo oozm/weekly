@@ -3,7 +3,7 @@
  * Build a format-1 DSH plugin market index for this repository.
  *
  * Usage:
- *   node scripts/build-index.mjs --repo https://github.com/<you>/dsh-weekly-report
+ *   node scripts/build-index.mjs --repo https://github.com/oozm/weekly
  *
  * The resulting index pins the current Git commit. Regenerate and commit it
  * after every release, then serve market/index.json over HTTPS.
@@ -44,7 +44,7 @@ const repo = normalizeRepo(argument('repo', '') || repoFromOrigin())
 if (!repo) {
   console.error('Missing --repo and no origin remote found.')
   console.error('Add a remote first (git remote add origin <public https URL>) or pass:')
-  console.error('  --repo https://github.com/<you>/dsh-weekly-report')
+  console.error('  --repo https://github.com/oozm/weekly')
   process.exit(1)
 }
 
