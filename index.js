@@ -19,6 +19,9 @@ class OutputTooLongError extends Error {
 /** Directory of this package, used for the optional local alias map. */
 const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url))
 
+/** Frontmatter added to every report on the personal branch. */
+const REPORT_FRONTMATTER = '---\n所属: "[[Weekly.base]]"\n---\n\n'
+
 /** Exact browser routes owned by this plugin. */
 const SUMMARY_PATH = '/weekly-report/summary'
 const GENERATE_PATH = '/weekly-report/generate'
@@ -328,6 +331,9 @@ export function apply(ctx) {
         if (!(error instanceof OutputTooLongError)) throw error
         markdown = await generateCompactReport(ctx, data)
       }
+    }
+    if (!markdown.startsWith(REPORT_FRONTMATTER.trimStart())) {
+      markdown = `${REPORT_FRONTMATTER}${markdown.replace(/^\n+/, '')}`
     }
     const filePath = path.join(data.outputDir, fileNameFor(data))
     await mkdir(data.outputDir, { recursive: true })
