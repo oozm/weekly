@@ -106,7 +106,25 @@ function normalizeOptions(input = {}) {
     outputDir: normalizeDirectory(input.outputDir, DEFAULT_OUTPUT_DIR, '导出目录'),
     start: typeof input.start === 'string' ? input.start.trim() : undefined,
     end: typeof input.end === 'string' ? input.end.trim() : undefined,
+    iterations: normalizeIterations(input.iterations),
   }
+}
+
+/**
+ * Keep a trimmed, single-line iteration name per project id. A blank name
+ * means the project keeps the ungrouped report format.
+ * @param {unknown} value
+ * @returns {Record<string, string>}
+ */
+function normalizeIterations(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return Object.create(null)
+  const result = Object.create(null)
+  for (const [projectId, raw] of Object.entries(value)) {
+    if (typeof raw !== 'string') continue
+    const name = raw.replace(/\s+/g, ' ').trim().slice(0, 120)
+    if (name) result[projectId] = name
+  }
+  return result
 }
 
 /**
@@ -265,6 +283,36 @@ async function draftProjectSection(ctx, data, project, level = 1) {
 }
 
 /**
+ * Put project sections under one heading per distinct iteration name. Projects
+ * without a name stay as standalone sections, just like the ungrouped report.
+ * The first project of a group decides where its heading is written.
+ * @param {Array<{ id: string }>} projects
+ * @param {string[]} sections
+ * @param {Record<string, string>} iterations
+ */
+function groupSectionsByIteration(projects, sections, iterations) {
+  const groups = []
+  const named = new Map()
+  projects.forEach((project, index) => {
+    const name = iterations[project.id]
+    if (!name) {
+      groups.push({ name: '', sections: [sections[index]] })
+      return
+    }
+    let group = named.get(name)
+    if (!group) {
+      group = { name, sections: [] }
+      named.set(name, group)
+      groups.push(group)
+    }
+    group.sections.push(sections[index])
+  })
+  return `${groups.map(group => group.name
+    ? `${group.name}\n\n${group.sections.join('\n\n')}`
+    : group.sections.join('\n\n')).join('\n\n')}\n`
+}
+
+/**
  * Draft a large report one project at a time so a single call cannot exhaust the
  * model's output budget on all projects at once.
  * @param {import('@deepseek-ai/cordis').Context} ctx
@@ -287,7 +335,7 @@ async function generateCompactReport(ctx, data) {
     }
     sections.push(section.trim())
   }
-  return `${sections.join('\n\n')}\n`
+  return groupSectionsByIteration(data.projects, sections, data.iterations || {})
 }
 
 /**
@@ -301,11 +349,11 @@ export function apply(ctx) {
     const key = `${options.root}\u0000${options.start || ''}\u0000${options.end || ''}`
     const now = Date.now()
     if (!refresh && cache && now - cache.at < CACHE_TTL_MS && cache.key === key) {
-      return { ...cache.data, outputDir: options.outputDir }
+      return { ...cache.data, outputDir: options.outputDir, iterations: options.iterations }
     }
     const data = await collectReportData({ ...options, aliases: await loadAliases() })
     cache = { at: now, key, data }
-    return data
+    return { ...data, iterations: options.iterations }
   }
 
   /**
@@ -319,10 +367,13 @@ export function apply(ctx) {
       throw new Error('所选日期范围内没有检测到你的 Git 提交，未生成文件')
     }
     const prompt = buildPrompt(data)
+    const hasIterations = data.projects.some(project => data.iterations[project.id])
     let markdown
     // A single call with ~200 commits and seven projects exceeds the Flash
-    // output budget; go straight to the per-project path for large weeks.
-    if (data.totals.commits > 120 || prompt.user.length > 45_000) {
+    // output budget; go straight to the per-project path for large weeks. The
+    // per-project path also guarantees the exact block boundaries needed to
+    // group projects under their iteration headings.
+    if (data.totals.commits > 120 || prompt.user.length > 45_000 || hasIterations) {
       markdown = await generateCompactReport(ctx, data)
     } else {
       try {

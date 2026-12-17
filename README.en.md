@@ -11,6 +11,7 @@ A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Web GUI pl
 - Code directory picker; defaults to `~/Desktop`, scans up to 3 levels for Git repositories
 - Export directory picker; defaults to `~/Desktop`
 - Commit, project, file, and line statistics before generating
+- An optional iteration name per project in the project list; projects with the same name share one iteration heading, and blank projects keep the original format
 - Markdown preview, copy path, copy report
 - Preflight warning when the target file already exists
 - Same operation exposed as the `weekly_report` agent tool
@@ -57,8 +58,9 @@ The index pins an exact commit. Regenerate and commit it whenever you release a 
 1. Open **周报** in the left sidebar.
 2. Choose the start and end dates. The end date cannot be later than today.
 3. Choose the code directory and export directory, or type absolute paths.
-4. Click **生成周报**.
-5. Review the preview; the file is saved as `<end date>-周报.md`.
+4. Optionally enter an iteration name for each project under **项目明细**. Projects with the same name share one iteration heading; blank projects keep the original format.
+5. Click **生成周报**.
+6. Review the preview; the file is saved as `<end date>-周报.md`.
 
 ## Configuration
 
