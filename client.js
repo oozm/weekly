@@ -62,6 +62,9 @@ window.__ModuleLoader__.load({
       noCommitsHint: '调整日期或代码目录后再试，或检查 Git author 配置。',
       projectList: '项目明细',
       projectMeta: '{commits} 次提交 · {files} 个文件',
+      iterationLabel: '迭代名称',
+      iterationPlaceholder: '可选，如：供应链 3.1.6 · 迭代',
+      iterationHint: '填写相同迭代名称的项目会归到同一迭代下；留空的项目保持原样。',
       warnings: '部分仓库读取失败',
       idleTitle: '周报内容会在这里预览',
       idleHint: '点击「生成周报」，系统会汇总提交、调用当前默认模型撰写，并写入所选的导出目录。',
@@ -124,6 +127,9 @@ window.__ModuleLoader__.load({
       noCommitsHint: 'Adjust the dates or code directory, or check your Git author settings.',
       projectList: 'Projects',
       projectMeta: '{commits} commits · {files} files',
+      iterationLabel: 'Iteration name',
+      iterationPlaceholder: 'Optional, e.g. Sprint 12',
+      iterationHint: 'Projects with the same iteration name are grouped under it; blank projects stay as they are.',
       warnings: 'Some repositories could not be read',
       idleTitle: 'Your report preview appears here',
       idleHint: 'Generate to collect commits, draft with the current default model, and write into the selected export directory.',
@@ -354,6 +360,15 @@ window.__ModuleLoader__.load({
   white-space: nowrap;
 }
 .wr-project-meta { margin-top: 3px; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.wr-project-iteration {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.wr-project-iteration-label { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.wr-project-iteration .wr-input { flex: 1; width: 100%; min-width: 0; height: 28px; font-size: 11px; }
+.wr-iteration-hint { margin: -4px 0 10px; color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .wr-card {
   margin-top: 20px;
   border: 1px solid var(--dsw-alias-border-l1);
@@ -608,6 +623,7 @@ window.__ModuleLoader__.load({
       const [outputDir, setOutputDir] = useState(() => readStored(OUTPUT_STORAGE_KEY, ''))
       const [rootDraft, setRootDraft] = useState(root)
       const [outputDraft, setOutputDraft] = useState(outputDir)
+      const [iterations, setIterations] = useState({})
       const [picking, setPicking] = useState('')
       const [scanState, setScanState] = useState('loading')
       const [summary, setSummary] = useState(null)
@@ -698,7 +714,7 @@ window.__ModuleLoader__.load({
           const data = await requestJson(GENERATE_URL, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ root, outputDir, start, end, refresh: false }),
+            body: JSON.stringify({ root, outputDir, start, end, refresh: false, iterations }),
           })
           setSummary(data)
           setResult(data)
@@ -708,7 +724,7 @@ window.__ModuleLoader__.load({
         } finally {
           setGenerating(false)
         }
-      }, [generating, rangeError, pathError, summary, root, outputDir, start, end])
+      }, [generating, rangeError, pathError, summary, root, outputDir, start, end, iterations])
 
       const copy = useCallback(async (text, key) => {
         try {
@@ -943,6 +959,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'wr-section-title' }, t('projectList')),
               h('span', { className: 'wr-section-note' }, `${summary.projects.length} ${t('projects')}`),
             ),
+            h('div', { className: 'wr-iteration-hint' }, t('iterationHint')),
             h('div', { className: 'wr-projects' },
               ...summary.projects.map(project => h('div', {
                 key: project.id,
@@ -953,6 +970,29 @@ window.__ModuleLoader__.load({
                 commits: project.commits,
                 files: projectionFiles(project),
               })),
+              h('label', { className: 'wr-project-iteration' },
+                h('span', { className: 'wr-project-iteration-label' }, t('iterationLabel')),
+                h('input', {
+                  type: 'text',
+                  className: 'wr-input',
+                  value: iterations[project.id] || '',
+                  placeholder: t('iterationPlaceholder'),
+                  'aria-label': `${project.name} ${t('iterationLabel')}`,
+                  maxLength: 120,
+                  spellCheck: false,
+                  disabled: busy,
+                  onChange: event => {
+                    const value = event.target.value
+                    setIterations(previous => {
+                      const next = { ...previous }
+                      if (value) next[project.id] = value
+                      else delete next[project.id]
+                      return next
+                    })
+                    setResult(null)
+                  },
+                }),
+              ),
               )),
             ),
           ),
