@@ -36,12 +36,12 @@
       },
       "versions": [
         {
-          "version": "1.0.2",
-          "publishTimestamp": 1797474504,
+          "version": "1.1.0",
+          "publishTimestamp": 1797492007,
           "source": {
             "type": "git",
             "url": "https://github.com/oozm/weekly",
-            "commit": "1a9224f7eae7993a700278ff675b9aab8cf0e376"
+            "commit": "25907a682030a472ac734b8c0e075b909b7155fb"
           },
           "engines": {
             "dsh": ">=0.2.2-rc.5"
