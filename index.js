@@ -48,23 +48,6 @@ function sendJson(response, status, value) {
 }
 
 /**
- * Reject a request that the connection trust layer refuses. Allows local owner
- * requests and mirror-desktop peers exactly as the rest of the Web GUI does.
- * @param {import('@deepseek-ai/cordis').Context} ctx
- * @param {import('node:http').IncomingMessage} request
- * @param {import('node:http').ServerResponse} response
- */
-function rejectUntrusted(ctx, request, response) {
-  const connection = ctx.get('connection')
-  if (connection === undefined) return false
-  const rejection = connection.requestRejection(request)
-  if (rejection === undefined) return false
-  response.statusCode = rejection
-  response.end()
-  return true
-}
-
-/**
  * Read a bounded UTF-8 request body.
  * @param {import('node:http').IncomingMessage} request
  */
@@ -422,8 +405,8 @@ export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: SUMMARY_PATH,
+    auth: 'required',
     handler: async (request, response) => {
-      if (rejectUntrusted(ctx, request, response)) return
       if (request.method !== 'POST') {
         sendJson(response, 405, { error: '只支持 POST' })
         return
@@ -457,8 +440,8 @@ export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: GENERATE_PATH,
+    auth: 'required',
     handler: async (request, response) => {
-      if (rejectUntrusted(ctx, request, response)) return
       if (request.method !== 'POST') {
         sendJson(response, 405, { error: '只支持 POST' })
         return
