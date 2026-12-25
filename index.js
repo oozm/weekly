@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  DEFAULT_ROOT, DEFAULT_OUTPUT_DIR, buildPrompt, buildProjectPrompt, cleanReport, collectReportData, dateRange, fileNameFor,
+  DEFAULT_ROOT, DEFAULT_OUTPUT_DIR, MAX_PROMPT_CHARS, buildPrompt, buildProjectPrompt, cleanReport, collectReportData, dateRange, fileNameFor,
 } from './report-core.js'
 
 /** Raised when the model stops because it reached its output-token budget. */
@@ -283,36 +283,6 @@ async function draftProjectSection(ctx, data, project, level = 1) {
 }
 
 /**
- * Put project sections under one heading per distinct iteration name. Projects
- * without a name stay as standalone sections, just like the ungrouped report.
- * The first project of a group decides where its heading is written.
- * @param {Array<{ id: string }>} projects
- * @param {string[]} sections
- * @param {Record<string, string>} iterations
- */
-function groupSectionsByIteration(projects, sections, iterations) {
-  const groups = []
-  const named = new Map()
-  projects.forEach((project, index) => {
-    const name = iterations[project.id]
-    if (!name) {
-      groups.push({ name: '', sections: [sections[index]] })
-      return
-    }
-    let group = named.get(name)
-    if (!group) {
-      group = { name, sections: [] }
-      named.set(name, group)
-      groups.push(group)
-    }
-    group.sections.push(sections[index])
-  })
-  return `${groups.map(group => group.name
-    ? `${group.name}\n\n${group.sections.join('\n\n')}`
-    : group.sections.join('\n\n')).join('\n\n')}\n`
-}
-
-/**
  * Draft a large report one project at a time so a single call cannot exhaust the
  * model's output budget on all projects at once.
  * @param {import('@deepseek-ai/cordis').Context} ctx
@@ -335,7 +305,69 @@ async function generateCompactReport(ctx, data) {
     }
     sections.push(section.trim())
   }
-  return groupSectionsByIteration(data.projects, sections, data.iterations || {})
+  return `${sections.join('\n\n')}\n`
+}
+
+/**
+ * Recompute the headline figures for a subset of projects.
+ * @param {Awaited<ReturnType<typeof collectReportData>>['projects']} projects
+ */
+function totalsForProjects(projects) {
+  return {
+    commits: projects.reduce((sum, project) => sum + project.commits.length, 0),
+    projects: projects.length,
+    files: projects.reduce((sum, project) => sum + Number(project.files || 0), 0),
+    additions: projects.reduce((sum, project) => sum + Number(project.additions || 0), 0),
+    deletions: projects.reduce((sum, project) => sum + Number(project.deletions || 0), 0),
+  }
+}
+
+/**
+ * Split projects into one generation group per iteration name. Projects that
+ * share a name are kept together at the first project's position; an unnamed
+ * project keeps its own standalone group (and the original report format).
+ * @param {Awaited<ReturnType<typeof collectReportData>>} data
+ */
+function iterationGroups(data) {
+  const groups = []
+  const named = new Map()
+  for (const project of data.projects) {
+    const name = (data.iterations || {})[project.id]
+    if (!name) {
+      groups.push({ name: '', projects: [project] })
+      continue
+    }
+    let group = named.get(name)
+    if (!group) {
+      group = { name, projects: [] }
+      named.set(name, group)
+      groups.push(group)
+    }
+    group.projects.push(project)
+  }
+  return groups
+}
+
+/**
+ * Draft one project group with the same full-report prompt used for an
+ * ungrouped week. Keeping the full commit context (including changed files)
+ * matters: the per-project compact prompt is only a last resort for very
+ * large weeks and must not replace the normal report just because the user
+ * filled an iteration name.
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ * @param {Awaited<ReturnType<typeof collectReportData>>} data
+ */
+async function draftReportForProjects(ctx, data) {
+  const prompt = buildPrompt(data)
+  if (data.totals.commits > 120 || prompt.user.length > MAX_PROMPT_CHARS) {
+    return generateCompactReport(ctx, data)
+  }
+  try {
+    return await draftReport(ctx, prompt.system, prompt.user)
+  } catch (error) {
+    if (!(error instanceof OutputTooLongError)) throw error
+    return generateCompactReport(ctx, data)
+  }
 }
 
 /**
@@ -366,22 +398,24 @@ export function apply(ctx) {
     if (data.totals.commits === 0) {
       throw new Error('所选日期范围内没有检测到你的 Git 提交，未生成文件')
     }
-    const prompt = buildPrompt(data)
     const hasIterations = data.projects.some(project => data.iterations[project.id])
     let markdown
-    // A single call with ~200 commits and seven projects exceeds the Flash
-    // output budget; go straight to the per-project path for large weeks. The
-    // per-project path also guarantees the exact block boundaries needed to
-    // group projects under their iteration headings.
-    if (data.totals.commits > 120 || prompt.user.length > 45_000 || hasIterations) {
-      markdown = await generateCompactReport(ctx, data)
+    if (!hasIterations) {
+      markdown = await draftReportForProjects(ctx, data)
     } else {
-      try {
-        markdown = await draftReport(ctx, prompt.system, prompt.user)
-      } catch (error) {
-        if (!(error instanceof OutputTooLongError)) throw error
-        markdown = await generateCompactReport(ctx, data)
+      const parts = []
+      for (const group of iterationGroups(data)) {
+        const groupData = {
+          ...data,
+          projects: group.projects,
+          totals: totalsForProjects(group.projects),
+          iterations: {},
+        }
+        let part = (await draftReportForProjects(ctx, groupData)).trim()
+        if (group.name) part = `${group.name}\n\n${part}`
+        parts.push(part)
       }
+      markdown = `${parts.join('\n\n')}\n`
     }
     if (!markdown.startsWith(REPORT_FRONTMATTER.trimStart())) {
       markdown = `${REPORT_FRONTMATTER}${markdown.replace(/^\n+/, '')}`

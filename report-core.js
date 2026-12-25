@@ -32,9 +32,7 @@ const SKIP_DIRECTORIES = new Set([
 
 
 /** Maximum prompt payload sent to the model. */
-const MAX_PROMPT_CHARS = 60_000
-/** Per-commit file paths admitted to the prompt. */
-const FILE_LIMIT = 8
+export const MAX_PROMPT_CHARS = 60_000
 
 /**
  * Format a Date as a local calendar date.
@@ -417,6 +415,51 @@ export async function collectReportData(options = {}) {
 }
 
 /**
+ * Summarize where the files cut off by a per-commit limit live. Path families
+ * tell the model which pages/modules a large commit touches even when the full
+ * file list does not fit in the prompt budget.
+ * @param {Array<{ path: string }>} files
+ * @param {number} omitted
+ */
+function omittedDirectories(files, omitted) {
+  const counts = new Map()
+  for (const file of files) {
+    const dir = path.dirname(file.path)
+    counts.set(dir, (counts.get(dir) || 0) + 1)
+  }
+  const names = [...counts.entries()]
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+    .slice(0, 8)
+    .map(([dir, count]) => `${dir}（${count}）`)
+  const more = counts.size > names.length ? ` 等 ${counts.size} 个目录` : ''
+  return `  · 另有 ${omitted} 个文件，主要目录：${names.join('、')}${more}`
+}
+
+/**
+ * Render one commit and its optional file-change lines.
+ * @param {Awaited<ReturnType<typeof collectReportData>>['projects'][number]['commits'][number]} commit
+ * @param {number} fileLimit
+ * @param {number} subjectLimit
+ */
+function renderCommit(commit, fileLimit, subjectLimit) {
+  const lines = []
+  const subject = commit.subject.length > subjectLimit
+    ? `${commit.subject.slice(0, subjectLimit)}…`
+    : commit.subject
+  lines.push(`- ${commit.time}｜${subject}`)
+  if (fileLimit > 0) {
+    const shown = commit.files.slice(0, fileLimit)
+    for (const file of shown) {
+      lines.push(`  · ${file.path} (+${file.additions}/-${file.deletions})`)
+    }
+    if (commit.files.length > shown.length) {
+      lines.push(omittedDirectories(commit.files.slice(shown.length), commit.files.length - shown.length))
+    }
+  }
+  return lines
+}
+
+/**
  * Render one version of the commit payload.
  * @param {Awaited<ReturnType<typeof collectReportData>>} data
  * @param {number} fileLimit
@@ -434,19 +477,7 @@ function renderPayload(data, fileLimit, subjectLimit) {
     lines.push('')
     lines.push(`【${project.name}】（${project.id}，${project.commits.length} 次提交）`)
     for (const commit of project.commits) {
-      const subject = commit.subject.length > subjectLimit
-        ? `${commit.subject.slice(0, subjectLimit)}…`
-        : commit.subject
-      lines.push(`- ${commit.time}｜${subject}`)
-      if (fileLimit > 0) {
-        const shown = commit.files.slice(0, fileLimit)
-        for (const file of shown) {
-          lines.push(`  · ${file.path} (+${file.additions}/-${file.deletions})`)
-        }
-        if (commit.files.length > shown.length) {
-          lines.push(`  · 另有 ${commit.files.length - shown.length} 个文件`)
-        }
-      }
+      lines.push(...renderCommit(commit, fileLimit, subjectLimit))
     }
   }
   return lines.join('\n')
@@ -465,9 +496,10 @@ export function buildPrompt(data) {
     '2. 每个项目下用 1. 2. 3. 编号列出改动主题，主题标题后统一加（已完成）。',
     '3. 每个主题下用 a. b. c. 缩进子项说明具体改动点；合并同一页面或同一模块的零散修复，不要按提交逐条罗列。',
     '4. 每个主题保留 2-4 个子项，每条一句话，保留页面名、业务名词和字段名；子项结尾不加句号。',
-    '5. 每个项目最多 6 个主题；整篇周报控制在 3000 字以内，提交多时只保留最重要的主题。',
-    '6. 不要写 commit hash、作者名、文件名和代码细节；不要输出前言、总结、解释或代码块围栏。',
-    '7. 只输出周报正文。',
+    '5. 提交标题过于笼统时，结合下面的改动文件路径判断具体页面和模块，拆成具体主题；不要只复述提交标题，也不要写「完善相关功能」这类空泛描述。',
+    '6. 每个项目最多 8 个主题；整篇周报控制在 5000 字以内，提交多时优先保留重要的主题。',
+    '7. 不要写 commit hash、作者名、文件名和代码细节；不要输出前言、总结、解释或代码块围栏。',
+    '8. 只输出周报正文。',
     '',
     '输出格式示例：',
     '营销中心',
@@ -479,10 +511,21 @@ export function buildPrompt(data) {
     '   b. 右侧已选按 1000/页分页，全选/移除只作用当前页，提交全量',
   ].join('\n')
 
-  let payload = renderPayload(data, FILE_LIMIT, 160)
-  if (payload.length > MAX_PROMPT_CHARS) payload = renderPayload(data, 4, 140)
-  if (payload.length > MAX_PROMPT_CHARS) payload = renderPayload(data, 2, 120)
-  if (payload.length > MAX_PROMPT_CHARS) payload = renderPayload(data, 0, 100)
+  // Prefer all changed files so a large commit is represented by every page it
+  // touches. Step down the detail budget only when the prompt would overflow.
+  let payload = ''
+  for (const [fileLimit, subjectLimit] of [
+    [Number.POSITIVE_INFINITY, 160],
+    [32, 160],
+    [16, 140],
+    [8, 140],
+    [4, 120],
+    [2, 120],
+    [0, 100],
+  ]) {
+    payload = renderPayload(data, fileLimit, subjectLimit)
+    if (payload.length <= MAX_PROMPT_CHARS) break
+  }
   if (payload.length > MAX_PROMPT_CHARS) {
     payload = `${payload.slice(0, MAX_PROMPT_CHARS)}\n（输入过长，后续提交已截断）`
   }
@@ -506,9 +549,9 @@ export function buildPrompt(data) {
  * @param {1 | 2} [level] - 1 keeps a little more detail; 2 is the shortest form.
  */
 export function buildProjectPrompt(data, project, level = 1) {
-  const maxThemes = level === 1 ? 4 : 3
-  const maxBullets = level === 1 ? 3 : 2
-  const maxChars = level === 1 ? 1400 : 900
+  const maxThemes = level === 1 ? 6 : 4
+  const maxBullets = level === 1 ? 4 : 2
+  const maxChars = level === 1 ? 1800 : 1000
   const system = [
     '你是一名资深前端研发，负责根据 Git 提交记录撰写中文周报。现在只写一个项目的板块，不要写其他项目。',
     '只能使用给定提交中的事实，不得编造未出现的页面、功能或数据。',
@@ -517,23 +560,40 @@ export function buildProjectPrompt(data, project, level = 1) {
     `1. 第一行只写项目名「${project.name}」，不要使用 #、## 等 Markdown 标题符号。`,
     '2. 用 1. 2. 3. 编号列出改动主题，主题标题后统一加（已完成）。',
     `3. 每个主题下用 a. b. c. 缩进子项，每个主题最多 ${maxBullets} 个子项，每条一句话。`,
-    `4. 最多 ${maxThemes} 个主题；全文控制在 ${maxChars} 字以内；提交多时只保留最重要的主题。`,
-    '5. 子项结尾不加句号；不写 commit hash、作者名、文件名和代码细节。',
-    '6. 不要输出前言、总结、解释或代码块围栏，只输出这个项目的板块。',
+    '4. 提交标题过于笼统时，结合下面的改动文件路径判断具体页面和模块，拆成具体主题；不要只复述提交标题，也不要写「完善相关功能」这类空泛描述。',
+    `5. 最多 ${maxThemes} 个主题；全文控制在 ${maxChars} 字以内；提交多时优先保留最重要的主题。`,
+    '6. 子项结尾不加句号；不写 commit hash、作者名、文件名和代码细节。',
+    '7. 不要输出前言、总结、解释或代码块围栏，只输出这个项目的板块。',
   ].join('\n')
 
-  const lines = [
+  const header = [
     `项目：${project.name}`,
     `周期：${data.week.start} 至 ${data.week.end}`,
     `提交数：${project.commits.length}`,
     '',
     '提交列表（只作为写作素材）：',
   ]
-  for (const commit of project.commits) {
-    const subject = commit.subject.length > 200 ? `${commit.subject.slice(0, 200)}…` : commit.subject
-    lines.push(`- ${commit.time}｜${subject}`)
+  let text = ''
+  for (const [fileLimit, subjectLimit] of [
+    [Number.POSITIVE_INFINITY, 200],
+    [32, 180],
+    [16, 160],
+    [8, 150],
+    [4, 130],
+    [2, 120],
+    [0, 100],
+  ]) {
+    const lines = header.slice()
+    for (const commit of project.commits) {
+      lines.push(...renderCommit(commit, fileLimit, subjectLimit))
+    }
+    text = lines.join('\n')
+    if (text.length <= MAX_PROMPT_CHARS) break
   }
-  return { system, user: lines.join('\n') }
+  if (text.length > MAX_PROMPT_CHARS) {
+    text = `${text.slice(0, MAX_PROMPT_CHARS)}\n（输入过长，后续提交已截断）`
+  }
+  return { system, user: text }
 }
 
 /**
