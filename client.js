@@ -13,6 +13,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'weekly-report'
     const SUMMARY_URL = '/weekly-report/summary'
     const GENERATE_URL = '/weekly-report/generate'
+    const ALIAS_URL = '/weekly-report/alias'
 
     const zh = {
       title: '周报',
@@ -65,6 +66,14 @@ window.__ModuleLoader__.load({
       iterationLabel: '迭代名称',
       iterationPlaceholder: '可选，如：供应链 3.1.6 · 迭代',
       iterationHint: '填写相同迭代名称的项目会归到同一迭代下；留空的项目保持原样。',
+      editName: '编辑项目名称',
+      namePlaceholder: '项目名称，留空保存可恢复目录名',
+      saveName: '保存',
+      savingName: '保存中…',
+      cancelName: '取消',
+      bulkIterationLabel: '统一设置迭代名称',
+      bulkIterationPlaceholder: '输入迭代名称，应用到全部项目',
+      applyAll: '应用到全部',
       warnings: '部分仓库读取失败',
       idleTitle: '周报内容会在这里预览',
       idleHint: '点击「生成周报」，系统会汇总提交、调用当前默认模型撰写，并写入所选的导出目录。',
@@ -130,6 +139,14 @@ window.__ModuleLoader__.load({
       iterationLabel: 'Iteration name',
       iterationPlaceholder: 'Optional, e.g. Sprint 12',
       iterationHint: 'Projects with the same iteration name are grouped under it; blank projects stay as they are.',
+      editName: 'Edit project name',
+      namePlaceholder: 'Project name; leave blank to restore the directory name',
+      saveName: 'Save',
+      savingName: 'Saving…',
+      cancelName: 'Cancel',
+      bulkIterationLabel: 'Set iteration for all projects',
+      bulkIterationPlaceholder: 'Enter an iteration name for every project',
+      applyAll: 'Apply to all',
       warnings: 'Some repositories could not be read',
       idleTitle: 'Your report preview appears here',
       idleHint: 'Generate to collect commits, draft with the current default model, and write into the selected export directory.',
@@ -359,6 +376,28 @@ window.__ModuleLoader__.load({
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.wr-project-name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.wr-project-name-row .wr-project-name { flex: 1; min-width: 0; }
+.wr-project-name-input { flex: 1; min-width: 0; height: 28px; font-size: 12px; font-weight: 550; }
+.wr-icon-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+.wr-icon-btn:not(:disabled):hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-label-primary);
+}
+.wr-icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .wr-project-meta { margin-top: 3px; color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .wr-project-iteration {
   display: flex;
@@ -368,7 +407,10 @@ window.__ModuleLoader__.load({
 }
 .wr-project-iteration-label { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .wr-project-iteration .wr-input { flex: 1; width: 100%; min-width: 0; height: 28px; font-size: 11px; }
-.wr-iteration-hint { margin: -4px 0 10px; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.wr-iteration-hint { margin: 0 0 10px; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.wr-bulk-iteration { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 10px; }
+.wr-bulk-iteration-label { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.wr-bulk-iteration .wr-input { flex: 1; min-width: 180px; height: 30px; font-size: 12px; }
 .wr-card {
   margin-top: 20px;
   border: 1px solid var(--dsw-alias-border-l1);
@@ -555,6 +597,30 @@ window.__ModuleLoader__.load({
       }))
     }
 
+    /** Pencil glyph for editing a project heading. */
+    function PencilIcon() {
+      return h('svg', {
+        width: 14,
+        height: 14,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        'aria-hidden': true,
+        style: { display: 'block' },
+      },
+      h('path', {
+        d: 'M4 20h4l10.4-10.4a2.1 2.1 0 0 0-3-3L5 17v3Z',
+        stroke: 'currentColor',
+        strokeWidth: 1.6,
+        strokeLinejoin: 'round',
+      }),
+      h('path', {
+        d: 'm13.4 6.6 3 3',
+        stroke: 'currentColor',
+        strokeWidth: 1.6,
+        strokeLinecap: 'round',
+      }))
+    }
+
     /** Empty-state glyph. */
     function EmptyIcon() {
       return h('svg', {
@@ -624,6 +690,10 @@ window.__ModuleLoader__.load({
       const [rootDraft, setRootDraft] = useState(root)
       const [outputDraft, setOutputDraft] = useState(outputDir)
       const [iterations, setIterations] = useState({})
+      const [bulkIteration, setBulkIteration] = useState('')
+      const [editingName, setEditingName] = useState('')
+      const [nameDraft, setNameDraft] = useState('')
+      const [savingName, setSavingName] = useState('')
       const [picking, setPicking] = useState('')
       const [scanState, setScanState] = useState('loading')
       const [summary, setSummary] = useState(null)
@@ -795,6 +865,56 @@ window.__ModuleLoader__.load({
       const busy = generating || picking !== ''
       const shownError = rangeError || pathError || error
 
+      const saveProjectName = async (project) => {
+        if (savingName) return
+        const nextName = nameDraft.replace(/\s+/g, ' ').trim()
+        if (nextName === project.name) {
+          setEditingName('')
+          setNameDraft('')
+          return
+        }
+        setSavingName(project.id)
+        setError('')
+        setErrorRetry(null)
+        try {
+          const data = await requestJson(ALIAS_URL, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ repo: project.repo, name: nextName }),
+          })
+          setSummary(previous => previous
+            ? {
+                ...previous,
+                projects: previous.projects.map(item => item.id === project.id
+                  ? { ...item, name: data.name }
+                  : item),
+              }
+            : previous)
+          setResult(null)
+          setEditingName('')
+          setNameDraft('')
+        } catch (reason) {
+          setError(reason instanceof Error ? reason.message : String(reason))
+          setErrorRetry(null)
+        } finally {
+          setSavingName('')
+        }
+      }
+
+      const applyBulkIteration = () => {
+        if (busy || !summary) return
+        const name = bulkIteration.replace(/\s+/g, ' ').trim()
+        const next = {}
+        if (name) {
+          for (const project of summary.projects) next[project.id] = name
+        }
+        setIterations(next)
+        setBulkIteration(name)
+        setResult(null)
+        setError('')
+        setErrorRetry(null)
+      }
+
       return h('div', { className: 'wr-page', 'aria-busy': busy ? 'true' : 'false' },
         h('style', null, CSS),
         h('div', { className: 'wr-shell' },
@@ -959,13 +1079,95 @@ window.__ModuleLoader__.load({
               h('span', { className: 'wr-section-title' }, t('projectList')),
               h('span', { className: 'wr-section-note' }, `${summary.projects.length} ${t('projects')}`),
             ),
+            h('div', { className: 'wr-bulk-iteration' },
+              h('label', {
+                className: 'wr-bulk-iteration-label',
+                htmlFor: 'wr-bulk-iteration',
+              }, t('bulkIterationLabel')),
+              h('input', {
+                id: 'wr-bulk-iteration',
+                type: 'text',
+                className: 'wr-input',
+                value: bulkIteration,
+                placeholder: t('bulkIterationPlaceholder'),
+                maxLength: 120,
+                spellCheck: false,
+                disabled: busy,
+                onChange: event => setBulkIteration(event.target.value),
+                onKeyDown: event => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    applyBulkIteration()
+                  }
+                },
+              }),
+              h('button', {
+                type: 'button',
+                className: 'wr-btn wr-btn-ghost wr-btn-small',
+                onClick: applyBulkIteration,
+                disabled: busy,
+              }, t('applyAll')),
+            ),
             h('div', { className: 'wr-iteration-hint' }, t('iterationHint')),
             h('div', { className: 'wr-projects' },
               ...summary.projects.map(project => h('div', {
                 key: project.id,
                 className: 'wr-project',
               },
-              h('div', { className: 'wr-project-name' }, project.name),
+              editingName === project.id
+                ? h('div', { className: 'wr-project-name-row' },
+                    h('input', {
+                      type: 'text',
+                      className: 'wr-input wr-project-name-input',
+                      value: nameDraft,
+                      placeholder: project.repo || t('namePlaceholder'),
+                      'aria-label': t('editName'),
+                      title: t('namePlaceholder'),
+                      maxLength: 120,
+                      spellCheck: false,
+                      autoFocus: true,
+                      disabled: savingName === project.id,
+                      onFocus: event => event.currentTarget.select(),
+                      onChange: event => setNameDraft(event.target.value),
+                      onKeyDown: event => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault()
+                          void saveProjectName(project)
+                        } else if (event.key === 'Escape') {
+                          setEditingName('')
+                          setNameDraft('')
+                        }
+                      },
+                    }),
+                    h('button', {
+                      type: 'button',
+                      className: 'wr-btn wr-btn-ghost wr-btn-small',
+                      onClick: () => { void saveProjectName(project) },
+                      disabled: savingName === project.id,
+                    }, savingName === project.id ? t('savingName') : t('saveName')),
+                    h('button', {
+                      type: 'button',
+                      className: 'wr-btn wr-btn-ghost wr-btn-small',
+                      onClick: () => { setEditingName(''); setNameDraft('') },
+                      disabled: savingName === project.id,
+                    }, t('cancelName')),
+                  )
+                : h('div', { className: 'wr-project-name-row' },
+                    h('div', { className: 'wr-project-name' }, project.name),
+                    h('button', {
+                      type: 'button',
+                      className: 'wr-icon-btn',
+                      title: t('editName'),
+                      'aria-label': `${t('editName')}：${project.name}`,
+                      disabled: busy,
+                      onClick: () => {
+                        setEditingName(project.id)
+                        setNameDraft(project.name)
+                        setError('')
+                        setErrorRetry(null)
+                      },
+                    }, h(PencilIcon)),
+                  ),
               h('div', { className: 'wr-project-meta' }, translate(t, 'projectMeta', {
                 commits: project.commits,
                 files: projectionFiles(project),

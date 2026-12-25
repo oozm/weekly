@@ -12,6 +12,7 @@ A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Web GUI pl
 - Export directory picker; defaults to `~/Desktop`
 - Commit, project, file, and line statistics before generating
 - An optional iteration name per project in the project list; projects with the same name share one iteration heading, and blank projects keep the original format
+- A pencil icon beside each project name edits it and saves to the local `aliases.json`; one iteration name can be applied to every project
 - Markdown preview, copy path, copy report
 - Preflight warning when the target file already exists
 - Same operation exposed as the `weekly_report` agent tool
@@ -58,7 +59,7 @@ The index pins an exact commit. Regenerate and commit it whenever you release a 
 1. Open **周报** in the left sidebar.
 2. Choose the start and end dates. The end date cannot be later than today.
 3. Choose the code directory and export directory, or type absolute paths.
-4. Optionally enter an iteration name for each project under **项目明细**. Projects with the same name share one iteration heading; blank projects keep the original format.
+4. Optionally enter an iteration name for each project under **项目明细**, or use **统一设置迭代名称** to apply one name to every project. Projects with the same name share one iteration heading; blank projects keep the original format.
 5. Click **生成周报**.
 6. Review the preview; the file is saved as `<end date>-周报.md`.
 
@@ -69,7 +70,7 @@ Most choices live in the page and are persisted in browser `localStorage`:
 - `dsh-weekly-report.root`
 - `dsh-weekly-report.output`
 
-Repository display names are optional. Create a local, untracked `aliases.json` beside `index.js`:
+Repository display names are optional. Use the pencil icon beside a project name to rename it; saving an empty name restores the Git directory name. The edit is saved in a local, untracked `aliases.json` beside `index.js`:
 
 ```json
 {

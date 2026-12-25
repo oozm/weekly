@@ -25,6 +25,7 @@ const REPORT_FRONTMATTER = '---\n所属: "[[Weekly.base]]"\n---\n\n'
 /** Exact browser routes owned by this plugin. */
 const SUMMARY_PATH = '/weekly-report/summary'
 const GENERATE_PATH = '/weekly-report/generate'
+const ALIAS_PATH = '/weekly-report/alias'
 
 /** Size limit for a JSON request body. */
 const MAX_BODY_BYTES = 64 * 1024
@@ -143,6 +144,18 @@ async function loadAliases() {
 }
 
 /**
+ * Persist the local alias map used for project headings. The file stays
+ * untracked by Git and is read again on the next scan.
+ * @param {Record<string, string>} aliases
+ */
+async function writeAliases(aliases) {
+  const ordered = Object.fromEntries(
+    Object.entries(aliases).sort(([left], [right]) => left.localeCompare(right)),
+  )
+  await writeFile(path.join(PLUGIN_DIR, 'aliases.json'), `${JSON.stringify(ordered, null, 2)}\n`, 'utf8')
+}
+
+/**
  * The UI-facing subset: no commit payload, no token-heavy fields.
  * @param {Awaited<ReturnType<typeof collectReportData>>} data
  */
@@ -156,6 +169,7 @@ function publicSummary(data) {
     totals: data.totals,
     projects: data.projects.map(project => ({
       id: project.id,
+      repo: path.basename(project.dir),
       name: project.name,
       commits: project.commits.length,
       files: project.files,
@@ -562,4 +576,43 @@ export function apply(ctx) {
       }
     },
   }), 'weekly-report: generate route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: ALIAS_PATH,
+    auth: 'required',
+    handler: async (request, response) => {
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { error: '只支持 POST' })
+        return
+      }
+      let body
+      try {
+        body = await readJsonBody(request)
+      } catch (error) {
+        sendJson(response, error.statusCode || 400, { error: error instanceof Error ? error.message : String(error) })
+        return
+      }
+      const repo = typeof body.repo === 'string' ? body.repo.trim() : ''
+      if (!repo || repo !== path.basename(repo) || repo === '.' || repo === '..') {
+        sendJson(response, 400, { error: '项目目录名无效' })
+        return
+      }
+      if (typeof body.name !== 'string') {
+        sendJson(response, 400, { error: '项目名称必须是文本' })
+        return
+      }
+      const name = body.name.replace(/\s+/g, ' ').trim().slice(0, 120)
+      try {
+        const aliases = await loadAliases()
+        if (name) aliases[repo] = name
+        else delete aliases[repo]
+        await writeAliases(aliases)
+        cache = undefined
+        sendJson(response, 200, { repo, name: name || repo })
+      } catch (error) {
+        sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) })
+      }
+    },
+  }), 'weekly-report: alias route')
 }
